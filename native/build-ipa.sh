@@ -20,7 +20,7 @@ done
 sdk=$(xcrun --sdk iphoneos --show-sdk-path)
 xcrun --sdk iphoneos swiftc -sdk "$sdk" -target arm64-apple-ios17.0 \
   -module-name Kadrik -swift-version 5 -parse-as-library -O -whole-module-optimization \
-  -Xlinker -no_adhoc_codesign -Xlinker -rpath -Xlinker /usr/lib/swift \
+  -Xlinker -no_adhoc_codesign \
   "${sources[@]}" -o "$app/Kadrik"
 cp native/ios/Info.plist "$app/"
 plutil -replace CFBundleVersion -string "${GITHUB_RUN_NUMBER:-1}" "$app/Info.plist"
@@ -31,8 +31,9 @@ for spec in 76:Icon76 152:Icon76@2x 167:Icon83@2x; do
   sips -z "$size" "$size" native/AppIcon.png --out "$app/${spec#*:}.png" >/dev/null
 done
 test -x "$app/Kadrik"
-xcrun lipo -verify_arch arm64 "$app/Kadrik"
-xcrun vtool -show-build "$app/Kadrik" | grep -E 'platform +IOS$'
+xcrun lipo "$app/Kadrik" -verify_arch arm64
+xcrun vtool -show-build "$app/Kadrik" | tee "$work/target.txt"
+grep -Eq 'platform[[:space:]]+IOS[[:space:]]*$' "$work/target.txt"
 for n in {0..11}; do test -s "$app/$n.jpg"; done
 (cd "$work" && /usr/bin/zip -qr Kadrik.ipa Payload)
 cp "$work/Kadrik.ipa" "$out/"
