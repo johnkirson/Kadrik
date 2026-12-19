@@ -1,0 +1,37 @@
+name: Build Kadrik.ipa
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/kadrik.yml'
+      - 'native/Kadrik.swiftpm/**'
+      - 'native/Tests/**'
+      - 'native/AppIcon.png'
+      - 'native/build-ipa.sh'
+      - 'native/ios/**'
+permissions:
+  contents: read
+concurrency:
+  group: kadrik-ipa-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test Swift core and assemble unsigned iPad app
+        run: bash native/build-ipa.sh
+      - name: Save Kadrik for Sideloadly
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Kadrik-iPad
+          path: |
+            output/ipa/Kadrik.ipa
+            output/ipa/Kadrik.ipa.sha256
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
