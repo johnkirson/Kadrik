@@ -5,7 +5,7 @@ from hashlib import sha256
 
 root = Path(__file__).resolve().parent
 app = root / "Kadrik.swiftpm"
-archive = root / "Kadrik-Swift-1.1.zip"
+archive = root / "Kadrik-Swift-1.2.zip"
 files = sorted(app.glob("*.swift")) + [app / "Examples" / f"{i}.jpg" for i in range(12)]
 files += [app / "Examples" / f"rig{i}.png" for i in range(2)]
 assert app / "Package.swift" in files
