@@ -85,7 +85,7 @@ private final class PaintView: UIView {
     }
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard event?.allTouches?.count == 1, let touch = touches.first, !dots.isEmpty else { resetStroke(); return }
-        append(touch)
+        for sample in event?.coalescedTouches(for: touch) ?? [touch] { append(sample) }
     }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { resetStroke() }
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {

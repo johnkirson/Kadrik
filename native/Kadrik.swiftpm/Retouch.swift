@@ -39,6 +39,43 @@ struct StrokeRecord: Codable {
     let protection: Data?
 }
 
+// Store four 2-bit mask labels per byte. History belongs to one frame only.
+struct MaskHistory {
+    struct Snapshot {
+        let bytes: [UInt8]
+        init(_ mask: [UInt8]) {
+            var out = [UInt8](repeating: 0, count: (mask.count+3)/4)
+            for i in mask.indices { out[i >> 2] |= mask[i] << ((i & 3)*2) }
+            bytes = out
+        }
+        func unpack(_ size: Int) -> [UInt8] {
+            guard !bytes.isEmpty else { return [] }
+            return (0..<size).map { (bytes[$0 >> 2] >> (($0 & 3)*2)) & 3 }
+        }
+    }
+    private var past: [Snapshot] = []
+    private var future: [Snapshot] = []
+    var canUndo: Bool { !past.isEmpty }
+    var canRedo: Bool { !future.isEmpty }
+    mutating func record(_ previous: [UInt8]) {
+        future.removeAll()
+        past.append(Snapshot(previous))
+        while past.count > 24 || past.reduce(0, { $0 + $1.bytes.count }) > 12*1024*1024 {
+            past.removeFirst()
+        }
+    }
+    mutating func step(redo: Bool, current: [UInt8], size: Int) -> [UInt8]? {
+        if redo {
+            guard let next = future.popLast() else { return nil }
+            past.append(Snapshot(current))
+            return next.unpack(size)
+        }
+        guard let last = past.popLast() else { return nil }
+        future.append(Snapshot(current))
+        return last.unpack(size)
+    }
+}
+
 // RGBA with premultiplied alpha, top-left origin. Mask codes: 1 remove, 2 protect.
 struct Raster {
     let w: Int
@@ -85,6 +122,45 @@ struct Raster {
             previous = to
         }
     }
+    // Freeze the reference colour for the stroke. A brief excursion onto the
+    // background must never turn that background into a new paint source.
+    private func refined(_ path: [Dot], brush: Brush, prior: [UInt8]) -> [UInt8] {
+        var area = [UInt8](repeating: 0, count: count)
+        var centers = [Int]()
+        dab(path, diameter: brush.diameter) { i, center, _ in
+            if prior[i] != 2 { area[i] = 1 }
+            if i == center && prior[i] != 2 && centers.last != i { centers.append(i) }
+        }
+        guard !centers.isEmpty else { return prior }
+        let samples = stride(from: 0, to: centers.count, by: max(1, centers.count/32)).map { centers[$0] }
+        let tolerance = Int(brush.tolerance)
+        // Pick a representative point on the stroke, favouring the start on ties.
+        var seed = samples[0], best = 0
+        for candidate in samples {
+            let score = samples.reduce(0) { $0 + (distance(candidate,$1) <= tolerance ? 1 : 0) }
+            if score > best { seed = candidate; best = score }
+        }
+        var result = prior
+        var queue = [Int32(seed)], head = 0
+        area[seed] = 0
+        while head < queue.count {
+            let i = Int(queue[head]), x = i%w, y = i/w
+            head += 1
+            result[i] = 1
+            for row in max(0,y-1)...min(h-1,y+1) {
+                for col in max(0,x-1)...min(w-1,x+1) {
+                    let j = row*w+col
+                    guard area[j] != 0 else { continue }
+                    // Allow gradual changes of lighting, but stop at abrupt edges.
+                    if distance(i,j) <= tolerance && distance(seed,j) <= tolerance*2 {
+                        area[j] = 0
+                        queue.append(Int32(j))
+                    }
+                }
+            }
+        }
+        return result
+    }
     func select(_ tool: Tool, path: [Dot], brush: Brush, prior: [UInt8]) throws -> [UInt8] {
         guard let first = path.first else { return prior }
         let seed = index(first)
@@ -113,12 +189,14 @@ struct Raster {
                 let d = abs(u-hue)
                 if min(d,360-d) <= brush.tolerance/2 && abs(s-sat) <= 0.45 && abs(v-value) <= 115 { mask[i] = 1 }
             }
+        case .brush where brush.smart:
+            return refined(path, brush: brush, prior: prior)
         case .stamp: break
         default:
-            dab(path, diameter: brush.diameter) { i, center, _ in
+            dab(path, diameter: brush.diameter) { i, _, _ in
                 if tool == .erase { mask[i] = 0 }
                 else if tool == .protect { mask[i] = 2 }
-                else if mask[i] != 2 && (!brush.smart || distance(i,center) <= Int(brush.tolerance)) { mask[i] = 1 }
+                else if mask[i] != 2 { mask[i] = 1 }
             }
         }
         if (tool == .wand || tool == .color) && mask.lazy.filter({ $0 == 1 }).count > count * 2/3 {

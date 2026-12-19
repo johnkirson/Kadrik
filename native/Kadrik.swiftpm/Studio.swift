@@ -33,6 +33,9 @@ final class Studio: ObservableObject {
     @Published var exporting = false
     @Published var original: CGImage?
     @Published var pending: StrokeRecord?
+    @Published private var maskHistory = MaskHistory()
+    var canUndo: Bool { maskHistory.canUndo || !undoStack.isEmpty }
+    var canRedo: Bool { maskHistory.canRedo || !redoStack.isEmpty }
     private var mask: [UInt8] = []
     private var alignedOffset: Dot?
     private var player: Task<Void,Never>?
@@ -109,7 +112,16 @@ final class Studio: ObservableObject {
         sample(nil)
         original = nil
     }
-    func clearMask() {
+    func eraseSelection() {
+        guard busy == nil, overlay != nil else { return }
+        maskHistory.record(mask)
+        redoStack.removeAll()
+        mask = []
+        overlay = nil
+        hasSelection = false
+    }
+    private func clearMask() {
+        maskHistory = MaskHistory()
         overlay = nil
         mask = []
         hasSelection = false
@@ -154,6 +166,7 @@ final class Studio: ObservableObject {
         busy = "Сохраняю…"
         try await Task.detached(priority: .userInitiated) { try store.save(snapshot, image: image) }.value
         if history {
+            maskHistory = MaskHistory()
             undoStack = Array((undoStack + [film]).suffix(16))
             redoStack.removeAll()
         }
@@ -175,7 +188,20 @@ final class Studio: ObservableObject {
             if reload { try await displayFrame() }
         }
     }
-    func undo(_ redo: Bool) {
+    func undo(_ redo: Bool, includeMask: Bool = true) {
+        guard busy == nil else { return }
+        if includeMask, let image = picture, (redo ? maskHistory.canRedo : maskHistory.canUndo) {
+            var history = maskHistory
+            guard let restored = history.step(redo: redo, current: mask, size: image.width*image.height) else { return }
+            do {
+                overlay = try Pictures.overlay(restored, width: image.width, height: image.height)
+                original = nil
+                mask = restored
+                hasSelection = restored.contains(1)
+                maskHistory = history
+            } catch { self.error = error.localizedDescription }
+            return
+        }
         guard let next = redo ? redoStack.last : undoStack.last else { return }
         attempt { [self] in
             let before = film
@@ -231,6 +257,9 @@ final class Studio: ObservableObject {
                 let m = try pixels.select(mode, path: path, brush: config, prior: prior)
                 return (m,try Pictures.overlay(m,width: pixels.w,height: pixels.h),m.contains(1))
             }.value
+            guard result.0 != prior else { return }
+            maskHistory.record(mask)
+            redoStack.removeAll()
             mask = result.0
             overlay = result.1
             hasSelection = result.2

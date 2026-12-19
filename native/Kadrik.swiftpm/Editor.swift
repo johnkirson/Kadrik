@@ -129,9 +129,9 @@ struct Editor: View {
             VStack(spacing: 0) {
                 HStack {
                     Button { studio.undo(false) } label: { Image(systemName:"arrow.uturn.backward").frame(width:44,height:44) }
-                        .disabled(studio.undoStack.isEmpty).accessibilityLabel("Отменить")
+                        .disabled(!studio.canUndo).accessibilityLabel("Отменить")
                     Button { studio.undo(true) } label: { Image(systemName:"arrow.uturn.forward").frame(width:44,height:44) }
-                        .disabled(studio.redoStack.isEmpty).accessibilityLabel("Повторить")
+                        .disabled(!studio.canRedo).accessibilityLabel("Повторить")
                     Spacer()
                     Button(studio.original == nil ? "До / После" : "К правкам") { studio.compare() }
                         .frame(minHeight:44)
@@ -240,7 +240,7 @@ struct Editor: View {
             }.buttonStyle(.borderedProminent).foregroundStyle(.black)
                 .disabled(!studio.hasSelection || studio.original != nil)
         }
-        Button("Очистить маску") { studio.clearMask() }.disabled(studio.overlay == nil).frame(minHeight:44)
+        Button("Очистить маску") { studio.eraseSelection() }.disabled(studio.overlay == nil).frame(minHeight:44)
         Text("Два пальца — масштаб и перемещение").font(.caption).foregroundStyle(.secondary)
     }
     var transport: some View {
@@ -285,7 +285,7 @@ struct Editor: View {
             Text(String(format:"%.2f с",Double(film.ticks)/Double(film.fps))).monospacedDigit()
                 .foregroundStyle(.secondary).frame(minWidth:72)
             if live {
-                Button { studio.undo(false) } label: {
+                Button { studio.undo(false, includeMask: false) } label: {
                     Image(systemName: "arrow.uturn.backward").frame(width: 44, height: 48)
                 }
                 .disabled(studio.undoStack.isEmpty)

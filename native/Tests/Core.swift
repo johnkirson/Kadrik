@@ -72,6 +72,40 @@ func checkStudio() throws {
     let auto = try image.select(.color,path:path,brush:brush,prior:empty)
     let smart = try image.select(.brush,path:path,brush:brush,prior:empty)
     precondition(wand == smart && wand.filter{$0==1}.count == height && auto.filter{$0==1}.count == 2*height)
+    let drift = [Dot(x:9,y:0),Dot(x:9,y:17),Dot(x:12,y:19),Dot(x:9,y:21),Dot(x:9,y:39)]
+    let refined = try image.select(.brush,path:drift,brush:brush,prior:empty)
+    precondition(refined == wand, "No round background marks when the finger slips")
+    var diag = image
+    for y in 0..<height {
+        let i = (width*y + 15 + y/2)*4
+        diag.rgba[i] = UInt8(y)
+        diag.rgba[i+2] = 0
+    }
+    let diagonal = try diag.select(.brush,path:[Dot(x:15,y:0),Dot(x:34,y:39)],brush:brush,prior:empty)
+    precondition(diagonal.filter{$0 == 1}.count == height)
+    var protected = empty
+    protected[width*14+9] = 2
+    let blocked = try image.select(.brush,path:path,brush:brush,prior:protected)
+    precondition(blocked[width*14+9] == 2 && blocked[width*15+9] == 0)
+    var plain = brush
+    plain.smart = false
+    let round = try image.select(.brush,path:drift,brush:plain,prior:empty)
+    precondition(round[19*width+14] == 1)
+    print("Edge refinement: center drift, diagonal shading, protection, plain brush OK")
+    var history = MaskHistory()
+    history.record([])
+    history.record(wand)
+    let both = try image.select(.wand,path:[Dot(x:40,y:8)],brush:brush,prior:wand)
+    precondition(history.step(redo:false,current:both,size:image.count) == wand)
+    precondition(history.step(redo:false,current:wand,size:image.count) == [])
+    precondition(history.step(redo:true,current:[],size:image.count) == wand)
+    precondition(history.step(redo:true,current:wand,size:image.count) == both)
+    history.record(both)
+    precondition(history.step(redo:false,current:[],size:image.count) == both)
+    history.record(protected)
+    precondition(!history.canRedo && history.step(redo:false,current:blocked,size:image.count) == protected)
+    precondition(MaskHistory.Snapshot([1,0,2,1,2]).unpack(5) == [1,0,2,1,2])
+    print("Mask history: two wand taps, undo, redo, clear, branch and protection OK")
     var mask = wand
     mask[9] = 2
     let result = try image.filled(mask:mask, expansion:2)
